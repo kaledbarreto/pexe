@@ -6,6 +6,8 @@
         "cargos": true,
         "pexe-reacao": true,
         "simudar-audio": true,
-        "simudar-call": true
+        "simudar-call": true,
+        "horas-call": true,
+        "horas": true
     }
 }

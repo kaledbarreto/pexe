@@ -6,12 +6,12 @@ This file serves as the single source of truth for the project's technical memor
 
 ## 🛡️ 1. Immutables & Architectural Constraints (Do Not Violate)
 
-* **100% Stateless Architecture:** Absolutely NO persistent databases (SQL, NoSQL, MongoDB, Supabase, Redis) or local file writes (JSON, CSV) for state/guild management. All data, validations, and concurrency checks must be resolved at runtime using the in-memory cache populated at startup (`guild.members.cache`).
+* **100% Stateless Architecture:** Absolutely NO persistent databases (SQL, NoSQL, MongoDB, Supabase, Redis) or local file writes (JSON, CSV) for state/guild management. All data, validations, and concurrency checks must be resolved at runtime using the in-memory cache populated at startup (`guild.members.cache`). **Single exception:** voice-hour totals (`horas-call`) are persisted as a JSON attachment on a Discord message (see `src/utils/horasCall.js`) — still no DB and no local files.
 * **Member Cache Strategy:** `ready.js` calls `guild.members.fetch()` once at startup for every guild, populating the cache. All runtime operations (duplicate checks, role verifications) must use `guild.members.cache` — never call `guild.members.fetch()` inside interaction handlers to avoid Gateway rate limits.
 * **Framework & Version:** Node.js (v22.12+, required by `@discordjs/voice`) with `discord.js` version 14 (`^14.14.1`). Strict adherence to v14 syntax (e.g., proper GatewayIntentBits, Partials, and SlashCommandBuilder execution format).
 * **Command & Event Handler Pattern:** The project uses a dynamic file-scanning bootstrap.
     * Individual features must be fully encapsulated into isolated files under `src/commands/<category>/`.
-    * Global event listeners must live under `src/events/<category>/`, organized by domain: `client/` (bot lifecycle), `guild/` (server events), `interaction/` (slash commands, buttons, modals), `message/` (message events).
+    * Global event listeners must live under `src/events/<category>/`, organized by domain: `client/` (bot lifecycle), `guild/` (server events), `interaction/` (slash commands, buttons, modals), `message/` (message events), `voice/` (voice state events).
     * Both scanners operate identically: `index.js` iterates subfolders first, then `.js` files within each — making both systems symmetrical and extensible without touching the engine.
     * `src/index.js` acts as the immutable engine orchestrating the dynamic imports.
 * **Ephemeral UI Feedback:** All user validation failures, background processes, or error logs must use `flags: MessageFlags.Ephemeral` (imported from `discord.js`). Never use the deprecated `ephemeral: true` option.
@@ -61,6 +61,8 @@ All runtime interactions must be wrapped in `try/catch` blocks. Separate `try/ca
 | `pexe-reacao`    | `true`  | Reacts with the guild's `:pexe:` emoji to messages that are exactly `Pexe.` |
 | `simudar-audio`  | `true`  | Replies with `assets/simudar.mp3` to messages containing "simudar" (any letter repeatable) |
 | `simudar-call`   | `true`  | If the "simudar" sender is in a voice channel, joins it, plays `assets/simudar.ogg`, and leaves (no chat reply) |
+| `horas-call`     | `true`  | Counts each member's time in voice; at 100h swaps Cardume for `CARGO_VETERANO_ID` |
+| `horas`          | `true`  | Enables the `/horas [membro]` command (ephemeral call-hours + progress to 100h) |
 
 ### Server Role Constants
 | Constant            | ID                    | Cargo                   | File                   |
@@ -69,6 +71,9 @@ All runtime interactions must be wrapped in `try/catch` blocks. Separate `try/ca
 | `CARGO_PENDENTE_ID` | `1508865619838107700` | Perdidos                | `interactionCreate.js` |
 | `CARGO_REGRAS_ID`   | `936280227414425711`  | Li as Regras e Concordo | `guildMemberAdd.js`    |
 | `CARGO_PERDIDOS_ID` | `1508865619838107700` | Perdidos                | `guildMemberAdd.js`    |
+| `CARGO_MEMBRO_ID`   | `681926568653750342`  | 🐟 \| Cardume            | `utils/horasCall.js`   |
+| `CARGO_VETERANO_ID` | `758147718068961321`  | (100h em call)          | `utils/horasCall.js`   |
+| `CANAL_HORAS_ID`    | `1577150925280379052` | Canal de armazenamento (não é cargo) | `utils/horasCall.js` |
 
 ### File Mapping
 * `CLAUDE.md` *(this file)* — AI context file at project root; auto-loaded by the Claude Code CLI.
@@ -92,6 +97,10 @@ All runtime interactions must be wrapped in `try/catch` blocks. Separate `try/ca
 * `src/events/message/messageCreate.js` — If `config.features['pexe-reacao']` isn't `false`, reacts to guild messages whose trimmed content is exactly `Pexe.` (ignores bots) with the guild emoji named `pexe`, looked up by name in `guild.emojis.cache`.
 * `src/events/message/simudar.js` — Second `messageCreate` listener. If `config.features['simudar-audio']` isn't `false`, reacts to guild messages matching `/s+i+m+u+d+a+r+/i` (e.g. "siiimuudar"), ignoring bots. If `simudar-call` isn't `false` and `message.member.voice.channel` is set, it plays in the call **instead of** the chat reply; otherwise (or if the call is skipped/fails) it replies (no ping) with `assets/simudar.mp3` as an attachment. Call playback (`tocarNaCall`, returns `false` when skipped) joins that channel via `@discordjs/voice`, plays `assets/simudar.ogg` as `StreamType.OggOpus` (no ffmpeg/opus encoder needed; encryption uses native `aes-256-gcm`, DAVE via `@snazzah/davey`), waits for `Idle`, and always `destroy()`s the connection in `finally`. Skips if the bot already has a voice connection in that guild (`getVoiceConnection`) or lacks Connect/Speak.
 * `assets/` — Static files shipped in the Docker image (`COPY assets ./assets`). Holds `simudar.mp3` (chat attachment) and `simudar.ogg` (same audio as Ogg Opus 48kHz, for voice playback; regenerate with `ffmpeg -i simudar.mp3 -c:a libopus -b:a 96k -ar 48000 -ac 2 simudar.ogg`).
+* `src/utils/horasCall.js` — Voice-time tracker (flag `horas-call`). **Sanctioned exception to statelessness:** totals must survive restarts, so they're persisted *in Discord*, not in a DB/local file — as a `horas-call.json` attachment (`{ versao, atualizadoEm, usuarios: { userId: ms } }`) on a bot-owned pinned message in `CANAL_HORAS_ID` (found via pins, then last 100 messages; created+pinned if missing). Only tracks the guild that owns that channel. Sessions are in memory (`userId -> last accounted ts`); every 5 min `ciclo()` accrues elapsed time, reconciles with `guild.voiceStates.cache` (covers missed events after reconnects), checks promotions, and re-uploads the JSON (`edit({ attachments: [], files })`, serialized). Flushes on SIGTERM/SIGINT. Counts all voice time (AFK/deafened included), ignores bots. At ≥100h, if the member has `CARGO_MEMBRO_ID` and not `CARGO_VETERANO_ID`: adds veteran first, then removes Cardume (separate try/catch). If loading fails at startup, the feature stays off for that run (never overwrites history with empty data).
+* `src/events/client/horasCall.js` — Second `clientReady` listener; calls `horasCall.iniciar()` if `horas-call` isn't `false`.
+* `src/events/voice/voiceStateUpdate.js` — Forwards join/leave to `horasCall.atualizarVoz()` (channel moves keep the session).
+* `src/commands/utility/horas.js` — `/horas [membro]`: ephemerally shows a member's call time (saved total + ongoing session via `horasCall.horasDe()`), a 10-block progress bar and time left to 100h. Replies that tracking is off if `horas-call` didn't start or the guild isn't the tracked one.
 * `src/commands/utility/pexe.js` — `/pexe` command; ephemerally shows WebSocket latency ("Batimento 💓") and REST latency ("Reflexo ⚡") with a themed "Pexe tá vivo!" message.
 * `src/commands/admin/setup-registro.js` — `/setup-registro` admin-only command. Sends a themed embed ("Cartório do Cardume") with a "📥 Registrar-se" button to the current channel via `interaction.channel.send()`, confirming to the admin ephemerally.
 * `src/commands/admin/cargos.js` — `/cargos` admin-only command with three subcommands: `adicionar`, `remover`, `substituir`. Each takes a `filtro` (free-text exact nickname) and one or two role options. Uses `guild.members.cache` to find targets and `Promise.allSettled` for parallel role updates. Reports successes and failures to the admin ephemerally.
@@ -111,7 +120,8 @@ All runtime interactions must be wrapped in `try/catch` blocks. Separate `try/ca
 - [x] **Step 9:** Logging centralizado com `winston` (`src/utils/logger.js`), prefixo de timestamp em toda saída.
 - [x] **Step 10:** Resposta em áudio a mensagens contendo "simudar" com letras repetidas (`simudar.js`, flag `simudar-audio`).
 - [x] **Step 11:** Bot entra na call de quem mandou "simudar", toca o áudio e sai (`simudar.js`, flag `simudar-call`, `@discordjs/voice`, Node 22).
-- [ ] **Step 12:** Implement next features (TBD).
+- [x] **Step 12:** Contagem de horas em call persistida em anexo JSON num canal do Discord; 100h troca Cardume pelo cargo veterano (`horasCall.js`, flag `horas-call`) + comando `/horas`.
+- [ ] **Step 13:** Implement next features (TBD).
 
 ---
 [SYSTEM INSTRUCTION FOR CLAUDE: When modifying or creating files, check off the roadmap tasks above and document new files in the "Current Project State" section. Keep this file updated dynamically.]

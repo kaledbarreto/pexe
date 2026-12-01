@@ -87,6 +87,19 @@ Quando alguém envia uma mensagem contendo **simudar** — com qualquer letra re
 
 ---
 
+### Horas em call
+O bot conta quanto tempo cada membro passa em canais de voz (incluindo AFK e mutado/surdo; bots são ignorados). Ao atingir **100h**, quem tem o cargo **🐟 | Cardume** perde esse cargo e recebe o cargo veterano (`758147718068961321`).
+
+- O Discord não oferece API de tempo em call por membro, então o próprio bot mede via `voiceStateUpdate`. Só conta a partir do momento em que a feature foi ligada.
+- Os totais ficam salvos como `horas-call.json` anexado a uma mensagem fixada do bot no canal `1577150925280379052` (atualizada a cada 5 min e ao desligar). **Não apague essa mensagem** — é o histórico.
+- O bot precisa de: ver canal, enviar mensagens, anexar arquivos, ler histórico e gerenciar mensagens (para fixar) nesse canal; **Gerenciar Cargos** com o cargo do bot acima do cargo veterano.
+
+Use **`/horas [membro]`** para ver as horas (suas ou de outra pessoa) e o progresso até as 100h — resposta visível só para quem usou.
+
+> Controlado pelas flags `horas-call` (contagem) e `horas` (comando) no `config.json`.
+
+---
+
 ### `/setup-registro` *(admin)*
 Envia a mensagem do **Cartório do Cardume** no canal atual — um embed com o botão de registro.
 
