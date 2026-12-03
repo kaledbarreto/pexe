@@ -120,18 +120,44 @@ async function verificarPromocao(userId) {
 
 const emCall = estado => estado.channelId !== null && !estado.member?.user.bot;
 
-// Reconcilia as sessões com o estado real de voz (cobre eventos perdidos em reconexões)
-async function ciclo() {
-    const agora = Date.now();
-    const naCall = new Set(guild.voiceStates.cache.filter(emCall).keys());
-
-    for (const userId of [...sessoes.keys()]) {
-        contabilizar(userId, agora);
-        if (!naCall.has(userId)) sessoes.delete(userId);
+// Quem deve estar contando agora: humanos em call com pelo menos mais um humano no mesmo canal
+// (sozinho ou só com bots não conta)
+function quemConta() {
+    const porCanal = new Map(); // channelId -> [userId]
+    for (const [userId, estado] of guild.voiceStates.cache) {
+        if (!emCall(estado)) continue;
+        if (!porCanal.has(estado.channelId)) porCanal.set(estado.channelId, []);
+        porCanal.get(estado.channelId).push(userId);
     }
-    for (const userId of naCall) {
+    const contando = new Set();
+    for (const ids of porCanal.values()) {
+        if (ids.length >= 2) ids.forEach(id => contando.add(id));
+    }
+    return contando;
+}
+
+// Alinha as sessões com quem deve estar contando; devolve quem parou de contar
+function sincronizar(agora) {
+    const contando = quemConta();
+    const pararam = [];
+    for (const userId of [...sessoes.keys()]) {
+        if (!contando.has(userId)) {
+            contabilizar(userId, agora);
+            sessoes.delete(userId);
+            pararam.push(userId);
+        }
+    }
+    for (const userId of contando) {
         if (!sessoes.has(userId)) sessoes.set(userId, agora);
     }
+    return pararam;
+}
+
+// Contabiliza todo mundo e reconcilia com o estado real de voz (cobre eventos perdidos em reconexões)
+async function ciclo() {
+    const agora = Date.now();
+    for (const userId of sessoes.keys()) contabilizar(userId, agora);
+    sincronizar(agora);
 
     for (const userId of totais.keys()) await verificarPromocao(userId);
     await salvar();
@@ -140,11 +166,8 @@ async function ciclo() {
 async function iniciar(client) {
     await carregar(client);
 
-    const agora = Date.now();
-    for (const [userId, estado] of guild.voiceStates.cache) {
-        if (emCall(estado)) sessoes.set(userId, agora);
-    }
-    logger.info(`[horasCall] Contando horas em call (${sessoes.size} pessoa(s) em call agora)`);
+    sincronizar(Date.now());
+    logger.info(`[horasCall] Contando horas em call (${sessoes.size} pessoa(s) contando agora)`);
 
     timer = setInterval(() => {
         ciclo().catch(error => logger.error('[horasCall] Falha no ciclo periódico:', error));
@@ -162,22 +185,14 @@ async function iniciar(client) {
     }
 }
 
+// Qualquer entrada/saída/troca de canal pode mudar quem está acompanhado,
+// então recalcula todo mundo (o cache de voz já está atualizado quando o evento chega)
 async function atualizarVoz(antigo, novo) {
     if (!ativo() || novo.guild.id !== guild.id) return;
-    if (novo.member?.user.bot) return;
+    if (antigo.channelId === novo.channelId) return; // mute/deafen etc. não muda nada
 
-    const userId = novo.id;
-    const entrou = antigo.channelId === null && novo.channelId !== null;
-    const saiu = antigo.channelId !== null && novo.channelId === null;
-
-    if (entrou && !sessoes.has(userId)) {
-        sessoes.set(userId, Date.now());
-    } else if (saiu && sessoes.has(userId)) {
-        contabilizar(userId, Date.now());
-        sessoes.delete(userId);
-        await verificarPromocao(userId);
-    }
-    // Troca de canal: a sessão continua
+    const pararam = sincronizar(Date.now());
+    for (const userId of pararam) await verificarPromocao(userId);
 }
 
 // Total em ms incluindo a sessão em andamento (null se a feature não está ativa)
