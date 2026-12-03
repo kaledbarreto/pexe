@@ -8,6 +8,7 @@
         "simudar-audio": true,
         "simudar-call": true,
         "horas-call": true,
-        "horas": true
+        "horas": true,
+        "leaderboard": true
     }
 }

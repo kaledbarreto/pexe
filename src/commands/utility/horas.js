@@ -2,10 +2,7 @@ const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const logger = require('../../utils/logger');
 const horasCall = require('../../utils/horasCall');
 
-function formatar(ms) {
-    const totalMin = Math.floor(ms / 60_000);
-    return `${Math.floor(totalMin / 60)}h ${String(totalMin % 60).padStart(2, '0')}min`;
-}
+const formatar = horasCall.formatarDuracao;
 
 module.exports = {
     data: new SlashCommandBuilder()

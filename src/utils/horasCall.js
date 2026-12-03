@@ -187,4 +187,21 @@ function horasDe(userId) {
     return (totais.get(userId) ?? 0) + (inicio !== undefined ? Date.now() - inicio : 0);
 }
 
-module.exports = { iniciar, atualizarVoz, horasDe, META_MS, guildId: () => guild?.id ?? null };
+// Todos os membros (ainda no servidor) ordenados por tempo, incluindo sessões em andamento
+// Retorna [{ userId, ms }] ou null se a feature não está ativa
+function ranking() {
+    if (!ativo()) return null;
+    const ids = new Set([...totais.keys(), ...sessoes.keys()]);
+    return [...ids]
+        .filter(userId => guild.members.cache.has(userId))
+        .map(userId => ({ userId, ms: horasDe(userId) }))
+        .filter(({ ms }) => ms > 0)
+        .sort((a, b) => b.ms - a.ms);
+}
+
+function formatarDuracao(ms) {
+    const totalMin = Math.floor(ms / 60_000);
+    return `${Math.floor(totalMin / 60)}h ${String(totalMin % 60).padStart(2, '0')}min`;
+}
+
+module.exports = { iniciar, atualizarVoz, horasDe, ranking, formatarDuracao, META_MS, guildId: () => guild?.id ?? null };

@@ -96,7 +96,9 @@ O bot conta quanto tempo cada membro passa em canais de voz (incluindo AFK e mut
 
 Use **`/horas [membro]`** para ver as horas (suas ou de outra pessoa) e o progresso até as 100h — resposta visível só para quem usou.
 
-> Controlado pelas flags `horas-call` (contagem) e `horas` (comando) no `config.json`.
+Use **`/leaderboard [quantidade]`** para postar no canal o ranking de quem mais passou tempo em call (top 10 por padrão, até 25; inclui a sessão em andamento). Se você ficar fora do top, sua posição aparece no fim. Ninguém é mencionado/pingado.
+
+> Controlado pelas flags `horas-call` (contagem) `horas` e `leaderboard` (comandos) no `config.json`.
 
 ---
 
